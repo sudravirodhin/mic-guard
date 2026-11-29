@@ -58,6 +58,7 @@ namespace MicGuard
         [FieldOffset(8)] public IntPtr ptrVal;
         [FieldOffset(8)] public uint uintVal;
         [FieldOffset(8)] public int intVal;
+        [FieldOffset(8)] public short boolVal;
 
         public static PropVariant FromUInt32(uint value)
         {
@@ -234,7 +235,7 @@ namespace MicGuard
         int OnDefaultDeviceChanged(int flow, int role, [MarshalAs(UnmanagedType.LPWStr)] string pwstrDefaultDeviceId);
 
         [PreserveSig]
-        int OnPropertyValueChanged([MarshalAs(UnmanagedType.LPWStr)] string pwstrDeviceId, IntPtr keyPtr);
+        int OnPropertyValueChanged([MarshalAs(UnmanagedType.LPWStr)] string pwstrDeviceId, PropertyKey key);
     }
 
     public static class CoreAudio
@@ -256,6 +257,33 @@ namespace MicGuard
         internal static IMMDeviceEnumerator CreateEnumerator()
         {
             return (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+        }
+
+        public static bool CheckCompatibility(out string errorMessage)
+        {
+            OperatingSystem os = Environment.OSVersion;
+            if (os.Platform != PlatformID.Win32NT || os.Version.Major < 6)
+            {
+                errorMessage = "MicGuard requires Windows Vista / 7 or newer. Windows CoreAudio (WASAPI) is not available on Windows XP or earlier.";
+                return false;
+            }
+
+            IMMDeviceEnumerator enumerator = null;
+            try
+            {
+                enumerator = CreateEnumerator();
+                errorMessage = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                errorMessage = "Windows CoreAudio could not be initialized (" + ex.Message + "). Ensure you are running Windows 7 or newer and the Windows Audio service is running.";
+                return false;
+            }
+            finally
+            {
+                ReleaseCom(enumerator);
+            }
         }
 
         private static string GetDefaultId(IMMDeviceEnumerator enumerator, int flow, int role)
@@ -323,7 +351,7 @@ namespace MicGuard
                     }
                     if (pv.vt == 11) // VT_BOOL
                     {
-                        return pv.intVal != 0;
+                        return pv.boolVal != 0;
                     }
                 }
             }

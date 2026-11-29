@@ -10,12 +10,24 @@ namespace MicGuard
     internal static class Program
     {
         private const string SingleInstanceMutexName = @"Local\MicGuard_SingleInstance";
+        private const int STD_OUTPUT_HANDLE = -11;
+        private const uint FILE_TYPE_UNKNOWN = 0x0000;
+        private const uint FILE_TYPE_CHAR = 0x0002;
 
         [DllImport("kernel32.dll")]
         private static extern bool AttachConsole(int dwProcessId);
 
         [DllImport("kernel32.dll")]
         private static extern bool FreeConsole();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GetStdHandle(int nStdHandle);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetFileType(IntPtr hFile);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
 
         [STAThread]
         private static int Main(string[] args)
@@ -30,25 +42,29 @@ namespace MicGuard
                 {
                     return RunWithConsole(PrintHelp);
                 }
+                if (flag == "--version" || flag == "-v")
+                {
+                    return RunWithConsole(PrintVersion);
+                }
                 if (flag == "--list-devices")
                 {
-                    return RunWithConsole(PrintDevices);
+                    return RunCoreAudioCli(PrintDevices);
                 }
                 if (flag == "--disable-exclusive")
                 {
-                    return RunWithConsole(delegate { return RunDisableExclusive(true, true); });
+                    return RunCoreAudioCli(delegate { return RunDisableExclusive(true, true); });
                 }
                 if (flag == "--disable-exclusive-capture")
                 {
-                    return RunWithConsole(delegate { return RunDisableExclusive(true, false); });
+                    return RunCoreAudioCli(delegate { return RunDisableExclusive(true, false); });
                 }
                 if (flag == "--disable-exclusive-render")
                 {
-                    return RunWithConsole(delegate { return RunDisableExclusive(false, true); });
+                    return RunCoreAudioCli(delegate { return RunDisableExclusive(false, true); });
                 }
                 if (flag == "--enforce")
                 {
-                    return RunWithConsole(RunEnforceOnce);
+                    return RunCoreAudioCli(RunEnforceOnce);
                 }
                 if (flag == "--headless-guard")
                 {
@@ -71,6 +87,16 @@ namespace MicGuard
 
             if (headless)
             {
+                string compatError;
+                if (!CoreAudio.CheckCompatibility(out compatError))
+                {
+                    return RunWithConsole(delegate
+                    {
+                        Console.Error.WriteLine(compatError);
+                        return 1;
+                    });
+                }
+
                 AppConfig cfg = ConfigStore.LoadOrCreate();
                 using (AudioGuardEngine engine = new AudioGuardEngine(cfg))
                 {
@@ -107,6 +133,17 @@ namespace MicGuard
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
+                string compatError;
+                if (!CoreAudio.CheckCompatibility(out compatError))
+                {
+                    MessageBox.Show(
+                        compatError,
+                        "MicGuard - Unsupported System",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                    return 1;
+                }
+
                 AppConfig cfg = ConfigStore.LoadOrCreate();
                 string exePath = Assembly.GetExecutingAssembly().Location;
 
@@ -123,10 +160,44 @@ namespace MicGuard
             return 0;
         }
 
+        private static bool IsStdoutRedirected()
+        {
+            IntPtr hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+            if (hOut == IntPtr.Zero || hOut == new IntPtr(-1))
+            {
+                return false;
+            }
+            uint fileType = GetFileType(hOut);
+            if (fileType == FILE_TYPE_UNKNOWN)
+            {
+                return false;
+            }
+            if (fileType == FILE_TYPE_CHAR)
+            {
+                uint mode;
+                return !GetConsoleMode(hOut, out mode);
+            }
+            return true;
+        }
+
+        private static int RunCoreAudioCli(Func<int> action)
+        {
+            return RunWithConsole(delegate
+            {
+                string compatError;
+                if (!CoreAudio.CheckCompatibility(out compatError))
+                {
+                    Console.Error.WriteLine(compatError);
+                    return 1;
+                }
+                return action();
+            });
+        }
+
         private static int RunWithConsole(Func<int> action)
         {
             bool attached = false;
-            if (!Console.IsOutputRedirected)
+            if (!IsStdoutRedirected())
             {
                 attached = AttachConsole(-1);
             }
@@ -145,6 +216,25 @@ namespace MicGuard
             }
         }
 
+        private static int PrintVersion()
+        {
+            Assembly asm = Assembly.GetExecutingAssembly();
+            string version = asm.GetName().Version.ToString();
+            object[] attrs = asm.GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute), false);
+            if (attrs != null && attrs.Length > 0)
+            {
+                AssemblyInformationalVersionAttribute infoAttr = attrs[0] as AssemblyInformationalVersionAttribute;
+                if (infoAttr != null && !string.IsNullOrEmpty(infoAttr.InformationalVersion))
+                {
+                    version = infoAttr.InformationalVersion;
+                }
+            }
+            string arch = IntPtr.Size == 8 ? "64-bit" : "32-bit";
+            Console.WriteLine(string.Format("MicGuard {0} ({1}, Windows NT {2}, .NET CLR {3})",
+                version, arch, Environment.OSVersion.Version, Environment.Version));
+            return 0;
+        }
+
         private static int PrintHelp()
         {
             Console.WriteLine("MicGuard - Windows Microphone Volume Lock & Exclusive Mode Disabler");
@@ -158,6 +248,7 @@ namespace MicGuard
             Console.WriteLine("  --disable-exclusive-render   Disable Exclusive Mode on active playback devices only");
             Console.WriteLine("  --enforce                    Apply locked microphone volumes once and exit");
             Console.WriteLine("  --headless-guard             Run event-driven guard loop without tray UI");
+            Console.WriteLine("  -v, --version                Show version and platform details");
             Console.WriteLine("  -h, --help                   Show this help text");
             return 0;
         }

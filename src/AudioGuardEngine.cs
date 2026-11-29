@@ -694,7 +694,7 @@ namespace MicGuard
                 return 0;
             }
 
-            public int OnPropertyValueChanged(string pwstrDeviceId, IntPtr keyPtr)
+            public int OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key)
             {
                 return 0;
             }

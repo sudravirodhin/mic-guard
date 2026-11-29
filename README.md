@@ -1,8 +1,20 @@
 # MicGuard
 
-Lightweight native Windows tray utility + CLI that **locks microphone input volumes** against WebRTC / meeting-app auto-gain-control (Google Meet, Zoom, Discord, Teams) and **disables Windows Audio Exclusive Mode** across input and output devices.
+Lightweight **Windows-only** native tray utility + CLI that **locks microphone input volumes** against WebRTC / meeting-app auto-gain-control (Google Meet, Zoom, Discord, Teams) and **disables Windows Audio Exclusive Mode** across input and output devices.
 
-![MicGuard Settings UI](docs/screenshot.jpg)
+## Platform Support & Compatibility
+
+> **Note:** MicGuard is a **Windows-only** application built directly on Windows CoreAudio (`WASAPI`).
+
+- **Windows 11 (64-bit):** **Tested and verified** (both Mic Volume Lock and non-elevated Exclusive Mode removal).
+- **Windows 10, 8.1, 8, and 7 SP1 (32-bit & 64-bit) — Untested (YMMV):**
+  - MicGuard is compiled as an **`AnyCPU` (32-bit & 64-bit)** `.NET Framework 4.0+` executable using standard Windows CoreAudio (`MMDevice` / `IAudioEndpointVolume`) APIs present since Windows Vista.
+  - It **should work** on Windows 10, 8.1, 8, and 7 SP1, though it has not been tested on those versions yet—so **your mileage may vary**.
+  - Windows 8 / 8.1 / 10 / 11 include `.NET Framework 4.x` out of the box; Windows 7 SP1 requires `.NET Framework 4.0` or newer.
+  - Disabling Exclusive Mode on Windows 7 / 8 / 8.1 typically requires **Administrator** privileges. MicGuard catches `Access Denied` and prompts to retry elevated via UAC, while Mic Volume Lock runs non-elevated everywhere.
+- **Windows XP / macOS / Linux:** **Not supported.**
+  - Windows XP lacks Windows CoreAudio (`WASAPI`) and Exclusive Mode; MicGuard checks OS/CoreAudio compatibility on startup and exits cleanly with an explanatory message.
+  - On modern **Linux (PipeWire)**, WebRTC volume overrides can usually be blocked server-side without an extra daemon using PipeWire's `block-source-volume` quirk in `~/.config/pipewire/pipewire-pulse.conf.d/`.
 
 ## Why MicGuard?
 
@@ -16,20 +28,20 @@ Lightweight native Windows tray utility + CLI that **locks microphone input volu
 - **Works across virtual-mic chains** (e.g., lock both your physical Antlion ModMic / Realtek input *and* Krisp Microphone).
 - **Rate-limited tray notifications** so you actually notice when an app tries to drop your mic, without spam.
 - **Auto-disables Exclusive Mode** on startup and on newly plugged/enabled audio devices (toggleable separately for Capture & Render).
-- **Single ~40 KB native `.exe`** built with Windows' built-in `.NET Framework 4.8` `csc.exe`—zero third-party dependencies, zero runtime installs.
+- **Single ~60 KB native `AnyCPU` `.exe`** built with Windows' built-in `.NET Framework 4.x` `csc.exe`—zero third-party dependencies, zero runtime installs on Windows 8+.
 
 ## Build & Install
 
-Requires only Windows 10/11 (uses built-in `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`):
+Requires Windows with `.NET Framework 4.x` (`csc.exe` auto-detected under `Framework64\v4.0.30319\` or 32-bit `Framework\v4.0.30319\`):
 
 ```powershell
-# Compile dist\MicGuard.exe
+# Compile dist\MicGuard.exe (AnyCPU: runs natively on 32-bit & 64-bit Windows)
 .\build.ps1
 
 # Compile and install to %USERPROFILE%\.local\bin\MicGuard.exe
 .\build.ps1 -Install
 
-# Run build + non-destructive CLI smoke tests
+# Run build + non-destructive CLI + 32-bit WOW64 smoke tests
 .\test.ps1
 ```
 
@@ -44,6 +56,7 @@ MicGuard.exe --disable-exclusive-capture  # Disable Exclusive Mode on active mic
 MicGuard.exe --disable-exclusive-render   # Disable Exclusive Mode on active playback devices only
 MicGuard.exe --enforce          # Apply locked target volumes once and exit
 MicGuard.exe --headless-guard   # Run real-time CoreAudio guard loop without tray icon
+MicGuard.exe --version          # Show version, architecture, Windows NT, and CLR details
 MicGuard.exe --help             # Show CLI options
 ```
 

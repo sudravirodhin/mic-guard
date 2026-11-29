@@ -218,22 +218,26 @@ namespace MicGuard
             string path = GetConfigPath();
             string tmpPath = path + ".tmp";
 
-            DataContractJsonSerializerSettings settings = new DataContractJsonSerializerSettings();
+            UTF8Encoding utf8NoBom = new UTF8Encoding(false);
+            string rawJson;
             using (MemoryStream ms = new MemoryStream())
             {
-                using (var writer = JsonReaderWriterFactory.CreateJsonWriter(ms, new UTF8Encoding(false), true, true, "  "))
+                using (var writer = JsonReaderWriterFactory.CreateJsonWriter(ms, utf8NoBom, true))
                 {
-                    DataContractJsonSerializer serializer = new DataContractJsonSerializer(typeof(AppConfig), settings);
+                    DataContractJsonSerializer serializer = new DataContractJsonSerializer(typeof(AppConfig));
                     serializer.WriteObject(writer, config);
                     writer.Flush();
                 }
 
-                byte[] bytes = ms.ToArray();
-                using (FileStream fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    fs.Write(bytes, 0, bytes.Length);
-                    fs.Flush(true);
-                }
+                rawJson = utf8NoBom.GetString(ms.ToArray());
+            }
+
+            string formattedJson = FormatJson(rawJson);
+            byte[] bytes = utf8NoBom.GetBytes(formattedJson);
+            using (FileStream fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                fs.Write(bytes, 0, bytes.Length);
+                fs.Flush(true);
             }
 
             if (File.Exists(path))
@@ -243,6 +247,105 @@ namespace MicGuard
             else
             {
                 File.Move(tmpPath, path);
+            }
+        }
+
+        private static string FormatJson(string json)
+        {
+            if (string.IsNullOrEmpty(json))
+            {
+                return string.Empty;
+            }
+
+            StringBuilder sb = new StringBuilder(json.Length * 2);
+            int indent = 0;
+            bool inString = false;
+            bool escaped = false;
+
+            for (int i = 0; i < json.Length; i++)
+            {
+                char ch = json[i];
+                if (inString)
+                {
+                    sb.Append(ch);
+                    if (escaped)
+                    {
+                        escaped = false;
+                    }
+                    else if (ch == '\\')
+                    {
+                        escaped = true;
+                    }
+                    else if (ch == '"')
+                    {
+                        inString = false;
+                    }
+                    continue;
+                }
+
+                if (char.IsWhiteSpace(ch))
+                {
+                    continue;
+                }
+
+                if (ch == '"')
+                {
+                    inString = true;
+                    sb.Append(ch);
+                }
+                else if (ch == '{' || ch == '[')
+                {
+                    sb.Append(ch);
+                    char expectedClose = ch == '{' ? '}' : ']';
+                    int next = i + 1;
+                    while (next < json.Length && char.IsWhiteSpace(json[next]))
+                    {
+                        next++;
+                    }
+                    if (next < json.Length && json[next] == expectedClose)
+                    {
+                        sb.Append(expectedClose);
+                        i = next;
+                    }
+                    else
+                    {
+                        indent++;
+                        sb.Append(Environment.NewLine);
+                        AppendIndent(sb, indent);
+                    }
+                }
+                else if (ch == '}' || ch == ']')
+                {
+                    indent = Math.Max(0, indent - 1);
+                    sb.Append(Environment.NewLine);
+                    AppendIndent(sb, indent);
+                    sb.Append(ch);
+                }
+                else if (ch == ',')
+                {
+                    sb.Append(',');
+                    sb.Append(Environment.NewLine);
+                    AppendIndent(sb, indent);
+                }
+                else if (ch == ':')
+                {
+                    sb.Append(": ");
+                }
+                else
+                {
+                    sb.Append(ch);
+                }
+            }
+
+            sb.Append(Environment.NewLine);
+            return sb.ToString();
+        }
+
+        private static void AppendIndent(StringBuilder sb, int level)
+        {
+            for (int i = 0; i < level; i++)
+            {
+                sb.Append("  ");
             }
         }
 
