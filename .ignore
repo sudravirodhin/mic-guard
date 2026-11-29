@@ -1,0 +1,19 @@
+# Build outputs & compiled binaries
+dist/
+bin/
+obj/
+*.exe
+*.dll
+*.pdb
+
+# Large visual assets (readable by direct path)
+docs/*.jpg
+docs/*.jpeg
+docs/*.png
+
+# Logs, temporary files, archives, Python cache
+*.log
+*.tmp
+*.zip
+*.dmp
+__pycache__/

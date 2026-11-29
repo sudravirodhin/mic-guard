@@ -12,6 +12,9 @@ namespace MicGuard
         private readonly string _exePath;
         private float _dpiScale = 1.0f;
         private Icon _windowIcon;
+        private Font _baseFont;
+        private Font _headerFont;
+        private Font _gridHeaderFont;
 
         private DataGridView _grid;
         private Label _headerLabel;
@@ -58,7 +61,8 @@ namespace MicGuard
 
             Text = "MicGuard - Input Volume Lock & Exclusive Mode";
             AutoScaleMode = AutoScaleMode.None;
-            Font = new Font("Segoe UI", 9f);
+            _baseFont = new Font("Segoe UI", 9f);
+            Font = _baseFont;
             ClientSize = new Size(S(900), S(600));
             MinimumSize = new Size(S(820), S(540));
             StartPosition = FormStartPosition.CenterScreen;
@@ -81,7 +85,8 @@ namespace MicGuard
             _headerLabel.UseMnemonic = false;
             _headerLabel.AutoSize = true;
             _headerLabel.Dock = DockStyle.Fill;
-            _headerLabel.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            _headerFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            _headerLabel.Font = _headerFont;
             _headerLabel.Margin = new Padding(0, 0, 0, S(8));
             _headerLabel.MaximumSize = new Size(Math.Max(S(400), ClientSize.Width - S(32)), 0);
             root.Controls.Add(_headerLabel, 0, 0);
@@ -102,7 +107,8 @@ namespace MicGuard
             _grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
             _grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(243, 244, 246);
             _grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(24, 24, 27);
-            _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            _gridHeaderFont = new Font("Segoe UI", 9f, FontStyle.Bold);
+            _grid.ColumnHeadersDefaultCellStyle.Font = _gridHeaderFont;
             _grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(S(4), S(6), S(4), S(6));
             _grid.DefaultCellStyle.Padding = new Padding(S(4), S(4), S(4), S(4));
             _grid.BackgroundColor = SystemColors.Window;
@@ -332,7 +338,7 @@ namespace MicGuard
             for (int i = 0; i < _captureDevices.Count; i++)
             {
                 AudioDeviceInfo dev = _captureDevices[i];
-                if (dev.AllowExclusive || dev.ExclusivePriority)
+                if (dev.ExclusiveEnabled)
                 {
                     capExclOn++;
                 }
@@ -356,7 +362,7 @@ namespace MicGuard
                     tag = " [Default Audio]";
                 }
 
-                string exclText = (dev.AllowExclusive || dev.ExclusivePriority) ? "ON" : "Off";
+                string exclText = dev.ExclusiveEnabled ? "ON" : "Off";
                 string liveText = string.Format("{0:0}%{1}", dev.VolumePercent, dev.Muted ? " (M)" : "");
 
                 int rowIdx = _grid.Rows.Add(locked, dev.Name + tag, liveText, target.ToString(), blockMute, exclText);
@@ -367,7 +373,7 @@ namespace MicGuard
             for (int i = 0; i < renderDevices.Count; i++)
             {
                 AudioDeviceInfo r = renderDevices[i];
-                if (r.AllowExclusive || r.ExclusivePriority)
+                if (r.ExclusiveEnabled)
                 {
                     renExclOn++;
                 }
@@ -385,20 +391,9 @@ namespace MicGuard
         private void OnDisableExclusiveClick(object sender, EventArgs e)
         {
             List<ExclusiveModeUpdateResult> results = _engine.DisableExclusiveModeAll(true, true);
-            int disabledNow = 0;
-            int denied = 0;
-            for (int i = 0; i < results.Count; i++)
-            {
-                ExclusiveModeUpdateResult r = results[i];
-                if (r.Succeeded && r.WasEnabled)
-                {
-                    disabledNow++;
-                }
-                else if (r.AccessDenied)
-                {
-                    denied++;
-                }
-            }
+            int disabledNow;
+            int denied;
+            CoreAudio.SummarizeExclusiveResults(results, out disabledNow, out denied);
 
             LoadCurrentState();
 
@@ -524,12 +519,30 @@ namespace MicGuard
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && _windowIcon != null)
-            {
-                _windowIcon.Dispose();
-                _windowIcon = null;
-            }
             base.Dispose(disposing);
+            if (disposing)
+            {
+                if (_windowIcon != null)
+                {
+                    _windowIcon.Dispose();
+                    _windowIcon = null;
+                }
+                if (_baseFont != null)
+                {
+                    _baseFont.Dispose();
+                    _baseFont = null;
+                }
+                if (_headerFont != null)
+                {
+                    _headerFont.Dispose();
+                    _headerFont = null;
+                }
+                if (_gridHeaderFont != null)
+                {
+                    _gridHeaderFont.Dispose();
+                    _gridHeaderFont = null;
+                }
+            }
         }
     }
 }

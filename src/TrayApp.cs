@@ -19,6 +19,7 @@ namespace MicGuard
         private ToolStripMenuItem _pauseItem;
         private ToolStripMenuItem _notifyItem;
         private ToolStripMenuItem _autoStartItem;
+        private Font _boldMenuFont;
         private SettingsForm _settingsForm;
 
         [DllImport("user32.dll")]
@@ -56,7 +57,8 @@ namespace MicGuard
             ContextMenuStrip menu = new ContextMenuStrip();
 
             ToolStripMenuItem settingsItem = new ToolStripMenuItem("Settings...");
-            settingsItem.Font = new Font(settingsItem.Font, FontStyle.Bold);
+            _boldMenuFont = new Font(settingsItem.Font, FontStyle.Bold);
+            settingsItem.Font = _boldMenuFont;
             settingsItem.Click += delegate { ShowSettings(); };
 
             ToolStripMenuItem enforceItem = new ToolStripMenuItem("Enforce Locked Volumes Now");
@@ -66,13 +68,9 @@ namespace MicGuard
             disableExclItem.Click += delegate
             {
                 List<ExclusiveModeUpdateResult> res = _engine.DisableExclusiveModeAll(true, true);
-                int changed = 0;
-                int denied = 0;
-                for (int i = 0; i < res.Count; i++)
-                {
-                    if (res[i].Succeeded && res[i].WasEnabled) changed++;
-                    if (res[i].AccessDenied) denied++;
-                }
+                int changed;
+                int denied;
+                CoreAudio.SummarizeExclusiveResults(res, out changed, out denied);
                 string msg = denied > 0
                     ? string.Format("Access denied on {0} device(s). Open Settings to retry elevated.", denied)
                     : (changed > 0
@@ -263,7 +261,16 @@ namespace MicGuard
         protected override void ExitThreadCore()
         {
             _notifyIcon.Visible = false;
+            if (_notifyIcon.ContextMenuStrip != null)
+            {
+                _notifyIcon.ContextMenuStrip.Dispose();
+            }
             _notifyIcon.Dispose();
+            if (_boldMenuFont != null)
+            {
+                _boldMenuFont.Dispose();
+                _boldMenuFont = null;
+            }
             _activeIcon.Dispose();
             _pausedIcon.Dispose();
             if (_settingsForm != null && !_settingsForm.IsDisposed)

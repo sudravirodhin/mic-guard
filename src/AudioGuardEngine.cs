@@ -22,12 +22,15 @@ namespace MicGuard
         private const int KeepLogLines = 300;
 
         private readonly object _sync = new object();
+        private readonly object _reloadSync = new object();
+        private static readonly object _logSync = new object();
         private readonly Dictionary<string, EndpointSubscription> _subscriptions = new Dictionary<string, EndpointSubscription>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTime> _lastNotifyByDevice = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
         private AppConfig _config;
         private IMMDeviceEnumerator _enumerator;
         private NotificationClientImpl _notificationClient;
+        private Timer _topologyTimer;
         private bool _disposed;
         private int _snapBackCount;
         private string _lastSnapSummary = "None yet";
@@ -37,7 +40,7 @@ namespace MicGuard
 
         public AudioGuardEngine(AppConfig config)
         {
-            _config = config ?? AppConfig.CreateDefault();
+            _config = config != null ? config.Clone() : AppConfig.CreateDefault();
             _config.Normalize();
         }
 
@@ -47,7 +50,7 @@ namespace MicGuard
             {
                 lock (_sync)
                 {
-                    return _config;
+                    return _config.Clone();
                 }
             }
         }
@@ -111,18 +114,36 @@ namespace MicGuard
             {
                 return;
             }
-            newConfig.Normalize();
+            AppConfig copy = newConfig.Clone();
+            copy.Normalize();
             lock (_sync)
             {
-                _config = newConfig;
+                _config = copy;
             }
             if (saveToDisk)
             {
-                ConfigStore.Save(newConfig);
+                ConfigStore.Save(copy);
             }
             ApplyAutoExclusivePolicy();
             ReloadSubscriptionsAndEnforce();
             RaiseStateChanged();
+        }
+
+        private static void RunExclusiveForFlow(AudioFlow flow, string logPrefix, List<ExclusiveModeUpdateResult> sink)
+        {
+            List<ExclusiveModeUpdateResult> results = CoreAudio.DisableExclusiveModeForFlow(flow);
+            for (int i = 0; i < results.Count; i++)
+            {
+                ExclusiveModeUpdateResult r = results[i];
+                if (sink != null)
+                {
+                    sink.Add(r);
+                }
+                if (r.Succeeded && r.WasEnabled)
+                {
+                    AppendEventLog(string.Format("{0} Exclusive Mode on {1}: {2}", logPrefix, flow, r.Name));
+                }
+            }
         }
 
         public List<ExclusiveModeUpdateResult> DisableExclusiveModeAll(bool capture, bool render)
@@ -130,31 +151,11 @@ namespace MicGuard
             List<ExclusiveModeUpdateResult> results = new List<ExclusiveModeUpdateResult>();
             if (capture)
             {
-                List<AudioDeviceInfo> capDevices = CoreAudio.ListDevices(AudioFlow.Capture);
-                for (int i = 0; i < capDevices.Count; i++)
-                {
-                    AudioDeviceInfo d = capDevices[i];
-                    ExclusiveModeUpdateResult r = CoreAudio.DisableExclusiveMode(d.Id, d.Name, AudioFlow.Capture);
-                    results.Add(r);
-                    if (r.Succeeded && r.WasEnabled)
-                    {
-                        AppendEventLog(string.Format("Disabled Exclusive Mode on Capture: {0}", d.Name));
-                    }
-                }
+                RunExclusiveForFlow(AudioFlow.Capture, "Disabled", results);
             }
             if (render)
             {
-                List<AudioDeviceInfo> renDevices = CoreAudio.ListDevices(AudioFlow.Render);
-                for (int i = 0; i < renDevices.Count; i++)
-                {
-                    AudioDeviceInfo d = renDevices[i];
-                    ExclusiveModeUpdateResult r = CoreAudio.DisableExclusiveMode(d.Id, d.Name, AudioFlow.Render);
-                    results.Add(r);
-                    if (r.Succeeded && r.WasEnabled)
-                    {
-                        AppendEventLog(string.Format("Disabled Exclusive Mode on Render: {0}", d.Name));
-                    }
-                }
+                RunExclusiveForFlow(AudioFlow.Render, "Disabled", results);
             }
             return results;
         }
@@ -169,43 +170,14 @@ namespace MicGuard
                 ren = _config.AutoDisableExclusiveRender;
             }
 
-            if (!cap && !ren)
-            {
-                return;
-            }
-
             if (cap)
             {
-                List<AudioDeviceInfo> capDevices = CoreAudio.ListDevices(AudioFlow.Capture);
-                for (int i = 0; i < capDevices.Count; i++)
-                {
-                    AudioDeviceInfo d = capDevices[i];
-                    if (d.AllowExclusive || d.ExclusivePriority)
-                    {
-                        ExclusiveModeUpdateResult r = CoreAudio.DisableExclusiveMode(d.Id, d.Name, AudioFlow.Capture);
-                        if (r.Succeeded)
-                        {
-                            AppendEventLog(string.Format("Auto-disabled Exclusive Mode on Capture: {0}", d.Name));
-                        }
-                    }
-                }
+                RunExclusiveForFlow(AudioFlow.Capture, "Auto-disabled", null);
             }
 
             if (ren)
             {
-                List<AudioDeviceInfo> renDevices = CoreAudio.ListDevices(AudioFlow.Render);
-                for (int i = 0; i < renDevices.Count; i++)
-                {
-                    AudioDeviceInfo d = renDevices[i];
-                    if (d.AllowExclusive || d.ExclusivePriority)
-                    {
-                        ExclusiveModeUpdateResult r = CoreAudio.DisableExclusiveMode(d.Id, d.Name, AudioFlow.Render);
-                        if (r.Succeeded)
-                        {
-                            AppendEventLog(string.Format("Auto-disabled Exclusive Mode on Render: {0}", d.Name));
-                        }
-                    }
-                }
+                RunExclusiveForFlow(AudioFlow.Render, "Auto-disabled", null);
             }
         }
 
@@ -226,32 +198,34 @@ namespace MicGuard
             for (int i = 0; i < mics.Count; i++)
             {
                 AudioDeviceInfo mic = mics[i];
-                DeviceRule rule = ResolveEffectiveRule(cfg, mic);
+                DeviceRule rule = ResolveEffectiveRule(cfg, mic.Id, mic.Name);
                 if (rule == null || !rule.Locked)
                 {
                     continue;
                 }
 
-                float targetPct = rule.TargetPercent;
-                bool changed = false;
-                if (Math.Abs(mic.VolumePercent - targetPct) >= 1.0f)
+                if (Math.Abs(mic.VolumePercent - rule.TargetPercent) < 1.0f && !(rule.PreventAutoMute && mic.Muted))
                 {
-                    if (CoreAudio.TrySetVolumeScalar(mic.Id, targetPct / 100f, SelfEventContext))
-                    {
-                        changed = true;
-                    }
+                    continue;
                 }
-                if (rule.PreventAutoMute && mic.Muted)
-                {
-                    if (CoreAudio.TrySetMute(mic.Id, false, SelfEventContext))
-                    {
-                        changed = true;
-                    }
-                }
-                if (changed)
+
+                float observedPct;
+                bool observedMuted;
+                bool restoredVol;
+                bool unmuted;
+                if (CoreAudio.TryEnforceEndpoint(
+                    mic.Id,
+                    rule.TargetPercent,
+                    rule.PreventAutoMute,
+                    SelfEventContext,
+                    out observedPct,
+                    out observedMuted,
+                    out restoredVol,
+                    out unmuted) && (restoredVol || unmuted))
                 {
                     enforced++;
-                    AppendEventLog(string.Format("Enforced {0}: {1:0}% -> {2}%", mic.Name, mic.VolumePercent, rule.TargetPercent));
+                    AppendEventLog(string.Format("Enforced {0}: {1:0}% (muted={2}) -> {3}%",
+                        mic.Name, observedPct, observedMuted, rule.TargetPercent));
                 }
             }
             return enforced;
@@ -259,80 +233,83 @@ namespace MicGuard
 
         public void ReloadSubscriptionsAndEnforce()
         {
-            ClearSubscriptions();
-
-            AppConfig cfg;
-            lock (_sync)
+            lock (_reloadSync)
             {
-                if (_disposed)
-                {
-                    return;
-                }
-                cfg = _config;
-            }
+                ClearSubscriptions();
 
-            List<AudioDeviceInfo> mics = CoreAudio.ListDevices(AudioFlow.Capture);
-            IMMDeviceEnumerator en = null;
-            try
-            {
-                en = CoreAudio.CreateEnumerator();
-                for (int i = 0; i < mics.Count; i++)
+                AppConfig cfg;
+                lock (_sync)
                 {
-                    AudioDeviceInfo mic = mics[i];
-                    DeviceRule rule = ResolveEffectiveRule(cfg, mic);
-                    if (rule == null || !rule.Locked)
+                    if (_disposed)
                     {
-                        continue;
+                        return;
                     }
+                    cfg = _config;
+                }
 
-                    IMMDevice dev = null;
-                    IAudioEndpointVolume epv = null;
-                    try
+                List<AudioDeviceInfo> mics = CoreAudio.ListDevices(AudioFlow.Capture);
+                IMMDeviceEnumerator en = null;
+                try
+                {
+                    en = CoreAudio.CreateEnumerator();
+                    for (int i = 0; i < mics.Count; i++)
                     {
-                        if (en.GetDevice(mic.Id, out dev) != 0 || dev == null)
+                        AudioDeviceInfo mic = mics[i];
+                        DeviceRule rule = ResolveEffectiveRule(cfg, mic.Id, mic.Name);
+                        if (rule == null || !rule.Locked)
                         {
                             continue;
                         }
-                        epv = CoreAudio.ActivateEndpointVolume(dev);
-                        EndpointCallbackImpl cb = new EndpointCallbackImpl(this, mic.Id, mic.Name);
-                        int hr = epv.RegisterControlChangeNotify(cb);
-                        if (hr == 0)
-                        {
-                            EndpointSubscription sub = new EndpointSubscription();
-                            sub.DeviceId = mic.Id;
-                            sub.DeviceName = mic.Name;
-                            sub.EndpointVolume = epv;
-                            sub.Callback = cb;
 
-                            lock (_sync)
+                        IMMDevice dev = null;
+                        IAudioEndpointVolume epv = null;
+                        try
+                        {
+                            if (en.GetDevice(mic.Id, out dev) != 0 || dev == null)
                             {
-                                _subscriptions[mic.Id] = sub;
+                                continue;
                             }
-                            epv = null; // owned by subscription now
+                            epv = CoreAudio.ActivateEndpointVolume(dev);
+                            EndpointCallbackImpl cb = new EndpointCallbackImpl(this, mic.Id, mic.Name);
+                            int hr = epv.RegisterControlChangeNotify(cb);
+                            if (hr == 0)
+                            {
+                                EndpointSubscription sub = new EndpointSubscription();
+                                sub.DeviceId = mic.Id;
+                                sub.DeviceName = mic.Name;
+                                sub.EndpointVolume = epv;
+                                sub.Callback = cb;
+
+                                lock (_sync)
+                                {
+                                    _subscriptions[mic.Id] = sub;
+                                }
+                                epv = null; // owned by subscription now
+                            }
+                        }
+                        catch
+                        {
+                        }
+                        finally
+                        {
+                            CoreAudio.ReleaseCom(epv);
+                            CoreAudio.ReleaseCom(dev);
                         }
                     }
-                    catch
-                    {
-                    }
-                    finally
-                    {
-                        CoreAudio.ReleaseCom(epv);
-                        CoreAudio.ReleaseCom(dev);
-                    }
                 }
-            }
-            finally
-            {
-                CoreAudio.ReleaseCom(en);
-            }
+                finally
+                {
+                    CoreAudio.ReleaseCom(en);
+                }
 
-            EnforceLockedVolumes();
-            RaiseStateChanged();
+                EnforceLockedVolumes();
+                RaiseStateChanged();
+            }
         }
 
-        private static DeviceRule ResolveEffectiveRule(AppConfig cfg, AudioDeviceInfo mic)
+        private static DeviceRule ResolveEffectiveRule(AppConfig cfg, string deviceId, string deviceName)
         {
-            DeviceRule explicitRule = cfg.FindRule(mic.Id, mic.Name);
+            DeviceRule explicitRule = cfg.FindRule(deviceId, deviceName);
             if (explicitRule != null)
             {
                 return explicitRule;
@@ -340,8 +317,8 @@ namespace MicGuard
             if (cfg.LockAllActiveMics)
             {
                 DeviceRule fallback = new DeviceRule();
-                fallback.DeviceId = mic.Id;
-                fallback.Name = mic.Name;
+                fallback.DeviceId = deviceId;
+                fallback.Name = deviceName;
                 fallback.Locked = true;
                 fallback.TargetPercent = cfg.DefaultTargetPercent;
                 fallback.PreventAutoMute = false;
@@ -367,17 +344,7 @@ namespace MicGuard
                 cfg = _config;
             }
 
-            DeviceRule rule = cfg.FindRule(deviceId, deviceName);
-            if (rule == null && cfg.LockAllActiveMics)
-            {
-                rule = new DeviceRule();
-                rule.DeviceId = deviceId;
-                rule.Name = deviceName;
-                rule.Locked = true;
-                rule.TargetPercent = cfg.DefaultTargetPercent;
-                rule.PreventAutoMute = false;
-            }
-
+            DeviceRule rule = ResolveEffectiveRule(cfg, deviceId, deviceName);
             if (rule == null || !rule.Locked)
             {
                 return;
@@ -395,11 +362,11 @@ namespace MicGuard
 
             ThreadPool.QueueUserWorkItem(delegate
             {
-                RestoreOnWorker(deviceId, deviceName, observedPct, observedMuted);
+                RestoreOnWorker(deviceId, deviceName);
             });
         }
 
-        private void RestoreOnWorker(string deviceId, string deviceName, float initialObservedPct, bool initialMuted)
+        private void RestoreOnWorker(string deviceId, string deviceName)
         {
             Thread.Sleep(15);
 
@@ -413,16 +380,7 @@ namespace MicGuard
                 cfg = _config;
             }
 
-            DeviceRule rule = cfg.FindRule(deviceId, deviceName);
-            if (rule == null && cfg.LockAllActiveMics)
-            {
-                rule = new DeviceRule();
-                rule.DeviceId = deviceId;
-                rule.Name = deviceName;
-                rule.Locked = true;
-                rule.TargetPercent = cfg.DefaultTargetPercent;
-                rule.PreventAutoMute = false;
-            }
+            DeviceRule rule = ResolveEffectiveRule(cfg, deviceId, deviceName);
             if (rule == null || !rule.Locked)
             {
                 return;
@@ -430,29 +388,19 @@ namespace MicGuard
 
             float livePct;
             bool liveMuted;
-            if (!CoreAudio.TryGetVolumeAndMute(deviceId, out livePct, out liveMuted))
+            bool restoredVol;
+            bool unmuted;
+            if (!CoreAudio.TryEnforceEndpoint(
+                deviceId,
+                rule.TargetPercent,
+                rule.PreventAutoMute,
+                SelfEventContext,
+                out livePct,
+                out liveMuted,
+                out restoredVol,
+                out unmuted))
             {
-                livePct = initialObservedPct;
-                liveMuted = initialMuted;
-            }
-
-            bool restoredVol = false;
-            bool unmuted = false;
-
-            if (Math.Abs(livePct - rule.TargetPercent) >= 1.0f)
-            {
-                if (CoreAudio.TrySetVolumeScalar(deviceId, rule.TargetPercent / 100f, SelfEventContext))
-                {
-                    restoredVol = true;
-                }
-            }
-
-            if (rule.PreventAutoMute && liveMuted)
-            {
-                if (CoreAudio.TrySetMute(deviceId, false, SelfEventContext))
-                {
-                    unmuted = true;
-                }
+                return;
             }
 
             if (!restoredVol && !unmuted)
@@ -501,19 +449,40 @@ namespace MicGuard
 
         internal void HandleEndpointTopologyChange()
         {
-            ThreadPool.QueueUserWorkItem(delegate
+            lock (_sync)
             {
-                Thread.Sleep(350);
-                lock (_sync)
+                if (_disposed)
                 {
-                    if (_disposed)
+                    return;
+                }
+                if (_topologyTimer == null)
+                {
+                    _topologyTimer = new Timer(OnTopologyTimerTick, null, 350, Timeout.Infinite);
+                }
+                else
+                {
+                    try
                     {
-                        return;
+                        _topologyTimer.Change(350, Timeout.Infinite);
+                    }
+                    catch (ObjectDisposedException)
+                    {
                     }
                 }
-                ApplyAutoExclusivePolicy();
-                ReloadSubscriptionsAndEnforce();
-            });
+            }
+        }
+
+        private void OnTopologyTimerTick(object state)
+        {
+            lock (_sync)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+            }
+            ApplyAutoExclusivePolicy();
+            ReloadSubscriptionsAndEnforce();
         }
 
         private void ClearSubscriptions()
@@ -556,39 +525,43 @@ namespace MicGuard
 
         public static void AppendEventLog(string message)
         {
-            try
+            lock (_logSync)
             {
-                string dir = ConfigStore.GetConfigDir();
-                if (!Directory.Exists(dir))
+                try
                 {
-                    Directory.CreateDirectory(dir);
-                }
-                string logPath = ConfigStore.GetLogPath();
-                UTF8Encoding utf8NoBom = new UTF8Encoding(false);
-
-                if (File.Exists(logPath))
-                {
-                    FileInfo fi = new FileInfo(logPath);
-                    if (fi.Length > MaxLogBytes)
+                    string dir = ConfigStore.GetConfigDir();
+                    if (!Directory.Exists(dir))
                     {
-                        string[] lines = File.ReadAllLines(logPath, utf8NoBom);
-                        int start = Math.Max(0, lines.Length - KeepLogLines);
-                        string[] kept = new string[lines.Length - start];
-                        Array.Copy(lines, start, kept, 0, kept.Length);
-                        File.WriteAllLines(logPath, kept, utf8NoBom);
+                        Directory.CreateDirectory(dir);
                     }
-                }
+                    string logPath = ConfigStore.GetLogPath();
+                    UTF8Encoding utf8NoBom = new UTF8Encoding(false);
 
-                string line = string.Format("[{0}] {1}{2}", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), message, Environment.NewLine);
-                File.AppendAllText(logPath, line, utf8NoBom);
-            }
-            catch
-            {
+                    if (File.Exists(logPath))
+                    {
+                        FileInfo fi = new FileInfo(logPath);
+                        if (fi.Length > MaxLogBytes)
+                        {
+                            string[] lines = File.ReadAllLines(logPath, utf8NoBom);
+                            int start = Math.Max(0, lines.Length - KeepLogLines);
+                            string[] kept = new string[lines.Length - start];
+                            Array.Copy(lines, start, kept, 0, kept.Length);
+                            File.WriteAllLines(logPath, kept, utf8NoBom);
+                        }
+                    }
+
+                    string line = string.Format("[{0}] {1}{2}", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), message, Environment.NewLine);
+                    File.AppendAllText(logPath, line, utf8NoBom);
+                }
+                catch
+                {
+                }
             }
         }
 
         public void Dispose()
         {
+            Timer timerToDispose;
             lock (_sync)
             {
                 if (_disposed)
@@ -596,6 +569,19 @@ namespace MicGuard
                     return;
                 }
                 _disposed = true;
+                timerToDispose = _topologyTimer;
+                _topologyTimer = null;
+            }
+
+            if (timerToDispose != null)
+            {
+                try
+                {
+                    timerToDispose.Dispose();
+                }
+                catch
+                {
+                }
             }
 
             ClearSubscriptions();

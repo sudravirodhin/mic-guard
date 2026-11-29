@@ -22,6 +22,11 @@ namespace MicGuard
         public bool AllowExclusive { get; set; }
         public bool ExclusivePriority { get; set; }
         public bool ExclusiveReadable { get; set; }
+
+        public bool ExclusiveEnabled
+        {
+            get { return AllowExclusive || ExclusivePriority; }
+        }
     }
 
     public sealed class ExclusiveModeUpdateResult
@@ -602,42 +607,254 @@ namespace MicGuard
             }
         }
 
+        public static bool TryEnforceEndpoint(
+            string deviceId,
+            int targetPercent,
+            bool preventAutoMute,
+            Guid eventContext,
+            out float observedPercent,
+            out bool observedMuted,
+            out bool restoredVolume,
+            out bool unmuted)
+        {
+            observedPercent = 0f;
+            observedMuted = false;
+            restoredVolume = false;
+            unmuted = false;
+
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice dev = null;
+            IAudioEndpointVolume epv = null;
+            try
+            {
+                enumerator = CreateEnumerator();
+                if (enumerator.GetDevice(deviceId, out dev) != 0 || dev == null)
+                {
+                    return false;
+                }
+                epv = ActivateEndpointVolume(dev);
+                float scalar;
+                if (epv.GetMasterVolumeLevelScalar(out scalar) != 0)
+                {
+                    return false;
+                }
+                bool muted;
+                if (epv.GetMute(out muted) != 0)
+                {
+                    muted = false;
+                }
+
+                observedPercent = scalar * 100f;
+                observedMuted = muted;
+
+                if (Math.Abs(observedPercent - targetPercent) >= 1.0f)
+                {
+                    float clamped = Math.Max(0f, Math.Min(1f, targetPercent / 100f));
+                    Guid ctx = eventContext;
+                    if (epv.SetMasterVolumeLevelScalar(clamped, ref ctx) == 0)
+                    {
+                        restoredVolume = true;
+                    }
+                }
+
+                if (preventAutoMute && observedMuted)
+                {
+                    Guid ctx = eventContext;
+                    if (epv.SetMute(false, ref ctx) == 0)
+                    {
+                        unmuted = true;
+                    }
+                }
+
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                ReleaseCom(epv);
+                ReleaseCom(dev);
+                ReleaseCom(enumerator);
+            }
+        }
+
+        public static void SummarizeExclusiveResults(List<ExclusiveModeUpdateResult> results, out int changed, out int denied)
+        {
+            changed = 0;
+            denied = 0;
+            if (results == null)
+            {
+                return;
+            }
+            for (int i = 0; i < results.Count; i++)
+            {
+                ExclusiveModeUpdateResult r = results[i];
+                if (r == null)
+                {
+                    continue;
+                }
+                if (r.Succeeded && r.WasEnabled)
+                {
+                    changed++;
+                }
+                else if (r.AccessDenied)
+                {
+                    denied++;
+                }
+            }
+        }
+
+        public static List<ExclusiveModeUpdateResult> DisableExclusiveModeForFlow(AudioFlow flow)
+        {
+            List<ExclusiveModeUpdateResult> results = new List<ExclusiveModeUpdateResult>();
+            IMMDeviceEnumerator enumerator = null;
+            IMMDeviceCollection col = null;
+            try
+            {
+                enumerator = CreateEnumerator();
+                int hr = enumerator.EnumAudioEndpoints((int)flow, DEVICE_STATE_ACTIVE, out col);
+                if (hr != 0 || col == null)
+                {
+                    return results;
+                }
+
+                uint count;
+                col.GetCount(out count);
+                for (uint i = 0; i < count; i++)
+                {
+                    IMMDevice dev = null;
+                    try
+                    {
+                        if (col.Item(i, out dev) != 0 || dev == null)
+                        {
+                            continue;
+                        }
+                        string id;
+                        if (dev.GetId(out id) != 0 || string.IsNullOrEmpty(id))
+                        {
+                            continue;
+                        }
+                        results.Add(DisableExclusiveModeOnDevice(dev, id, null, flow));
+                    }
+                    finally
+                    {
+                        ReleaseCom(dev);
+                    }
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                ReleaseCom(col);
+                ReleaseCom(enumerator);
+            }
+            return results;
+        }
+
         public static ExclusiveModeUpdateResult DisableExclusiveMode(string deviceId, string friendlyName, AudioFlow flow)
+        {
+            IMMDeviceEnumerator enumerator = null;
+            try
+            {
+                enumerator = CreateEnumerator();
+                return DisableExclusiveModeWithEnumerator(enumerator, deviceId, friendlyName, flow);
+            }
+            catch (Exception ex)
+            {
+                ExclusiveModeUpdateResult err = new ExclusiveModeUpdateResult();
+                err.DeviceId = deviceId;
+                err.Name = friendlyName;
+                err.Flow = flow;
+                err.ErrorMessage = ex.Message;
+                return err;
+            }
+            finally
+            {
+                ReleaseCom(enumerator);
+            }
+        }
+
+        internal static ExclusiveModeUpdateResult DisableExclusiveModeWithEnumerator(
+            IMMDeviceEnumerator enumerator,
+            string deviceId,
+            string friendlyName,
+            AudioFlow flow)
         {
             ExclusiveModeUpdateResult result = new ExclusiveModeUpdateResult();
             result.DeviceId = deviceId;
             result.Name = friendlyName;
             result.Flow = flow;
 
-            IMMDeviceEnumerator enumerator = null;
             IMMDevice dev = null;
-            IPropertyStore readStore = null;
-            IPropertyStore writeStore = null;
             try
             {
-                enumerator = CreateEnumerator();
                 int hr = enumerator.GetDevice(deviceId, out dev);
                 if (hr != 0 || dev == null)
                 {
                     result.ErrorMessage = string.Format("GetDevice failed (0x{0:X8})", hr);
                     return result;
                 }
+                return DisableExclusiveModeOnDevice(dev, deviceId, friendlyName, flow);
+            }
+            catch (Exception ex)
+            {
+                result.ErrorMessage = ex.Message;
+                return result;
+            }
+            finally
+            {
+                ReleaseCom(dev);
+            }
+        }
 
+        private static ExclusiveModeUpdateResult DisableExclusiveModeOnDevice(
+            IMMDevice dev,
+            string deviceId,
+            string friendlyName,
+            AudioFlow flow)
+        {
+            ExclusiveModeUpdateResult result = new ExclusiveModeUpdateResult();
+            result.DeviceId = deviceId;
+            result.Name = friendlyName;
+            result.Flow = flow;
+
+            IPropertyStore readStore = null;
+            IPropertyStore writeStore = null;
+            try
+            {
                 if (dev.OpenPropertyStore(STGM_READ, out readStore) == 0 && readStore != null)
                 {
+                    if (string.IsNullOrEmpty(result.Name))
+                    {
+                        string fn = ReadStringProperty(readStore, PKEY_Device_FriendlyName);
+                        result.Name = !string.IsNullOrEmpty(fn) ? fn : "(Unknown Audio Device)";
+                    }
                     bool allow = ReadBoolPropertyOrDefault(readStore, PKEY_AudioEndpoint_AllowExclusive, true);
                     bool prio = ReadBoolPropertyOrDefault(readStore, PKEY_AudioEndpoint_ExclusivePriority, true);
                     result.WasEnabled = allow || prio;
+                    if (!result.WasEnabled)
+                    {
+                        result.Succeeded = true;
+                        return result;
+                    }
                 }
                 else
                 {
+                    if (string.IsNullOrEmpty(result.Name))
+                    {
+                        result.Name = "(Unknown Audio Device)";
+                    }
                     result.WasEnabled = true;
                 }
 
                 ReleaseCom(readStore);
                 readStore = null;
 
-                hr = dev.OpenPropertyStore(STGM_READWRITE, out writeStore);
+                int hr = dev.OpenPropertyStore(STGM_READWRITE, out writeStore);
                 if (hr != 0 || writeStore == null)
                 {
                     result.AccessDenied = (hr == E_ACCESSDENIED);
@@ -681,6 +898,10 @@ namespace MicGuard
             }
             catch (Exception ex)
             {
+                if (string.IsNullOrEmpty(result.Name))
+                {
+                    result.Name = "(Unknown Audio Device)";
+                }
                 result.ErrorMessage = ex.Message;
                 return result;
             }
@@ -688,8 +909,6 @@ namespace MicGuard
             {
                 ReleaseCom(writeStore);
                 ReleaseCom(readStore);
-                ReleaseCom(dev);
-                ReleaseCom(enumerator);
             }
         }
 

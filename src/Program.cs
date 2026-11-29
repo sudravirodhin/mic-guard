@@ -267,7 +267,7 @@ namespace MicGuard
             for (int i = 0; i < devices.Count; i++)
             {
                 AudioDeviceInfo d = devices[i];
-                string excl = (d.AllowExclusive || d.ExclusivePriority) ? "ON" : "Off";
+                string excl = d.ExclusiveEnabled ? "ON" : "Off";
                 string def = d.IsDefaultConsole && d.IsDefaultComm ? " [Default+Comm]"
                     : (d.IsDefaultComm ? " [DefaultComm]" : (d.IsDefaultConsole ? " [Default]" : string.Empty));
                 Console.WriteLine(string.Format("{0}{1} | Vol={2:0.0}% | Muted={3} | Exclusive={4} | Id={5}",
@@ -281,30 +281,23 @@ namespace MicGuard
             using (AudioGuardEngine engine = new AudioGuardEngine(cfg))
             {
                 List<ExclusiveModeUpdateResult> results = engine.DisableExclusiveModeAll(capture, render);
-                int denied = 0;
-                int changed = 0;
                 for (int i = 0; i < results.Count; i++)
                 {
                     ExclusiveModeUpdateResult r = results[i];
                     if (r.Succeeded)
                     {
-                        if (r.WasEnabled)
-                        {
-                            changed++;
-                        }
                         Console.WriteLine(string.Format("[OK]     {0,-7} | {1} ({2})",
                             r.Flow, r.Name, r.WasEnabled ? "Exclusive disabled" : "Already Off"));
                     }
                     else
                     {
-                        if (r.AccessDenied)
-                        {
-                            denied++;
-                        }
                         Console.WriteLine(string.Format("[FAILED] {0,-7} | {1} -> {2}",
                             r.Flow, r.Name, r.ErrorMessage));
                     }
                 }
+                int changed;
+                int denied;
+                CoreAudio.SummarizeExclusiveResults(results, out changed, out denied);
                 Console.WriteLine(string.Format("Summary: {0} updated, {1} total checked, {2} access denied.",
                     changed, results.Count, denied));
                 return denied > 0 ? 1 : 0;

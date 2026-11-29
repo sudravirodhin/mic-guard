@@ -34,6 +34,17 @@ namespace MicGuard
             TargetPercent = 100;
             PreventAutoMute = false;
         }
+
+        public DeviceRule Clone()
+        {
+            DeviceRule copy = new DeviceRule();
+            copy.DeviceId = DeviceId;
+            copy.Name = Name;
+            copy.Locked = Locked;
+            copy.TargetPercent = TargetPercent;
+            copy.PreventAutoMute = PreventAutoMute;
+            return copy;
+        }
     }
 
     [DataContract]
@@ -78,6 +89,30 @@ namespace MicGuard
         public static AppConfig CreateDefault()
         {
             return new AppConfig();
+        }
+
+        public AppConfig Clone()
+        {
+            AppConfig copy = new AppConfig();
+            copy.Enabled = Enabled;
+            copy.DefaultTargetPercent = DefaultTargetPercent;
+            copy.NotifyOnSnapBack = NotifyOnSnapBack;
+            copy.NotificationCooldownSeconds = NotificationCooldownSeconds;
+            copy.AutoDisableExclusiveCapture = AutoDisableExclusiveCapture;
+            copy.AutoDisableExclusiveRender = AutoDisableExclusiveRender;
+            copy.LockAllActiveMics = LockAllActiveMics;
+            if (Devices != null)
+            {
+                for (int i = 0; i < Devices.Count; i++)
+                {
+                    DeviceRule r = Devices[i];
+                    if (r != null)
+                    {
+                        copy.Devices.Add(r.Clone());
+                    }
+                }
+            }
+            return copy;
         }
 
         public void Normalize()
