@@ -2,6 +2,8 @@
 
 Lightweight native Windows tray utility + CLI that **locks microphone input volumes** against WebRTC / meeting-app auto-gain-control (Google Meet, Zoom, Discord, Teams) and **disables Windows Audio Exclusive Mode** across input and output devices.
 
+![MicGuard Settings UI](docs/screenshot.jpg)
+
 ## Why MicGuard?
 
 1. **Google Meet & Zoom silently drag down your Windows mic slider:** Chromium permanently removed the `chrome://flags/#enable-webrtc-allow-input-volume-adjustment` toggle, and meeting apps keep adjusting the OS capture endpoint directly.
