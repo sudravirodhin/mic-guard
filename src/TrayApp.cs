@@ -217,7 +217,7 @@ namespace MicGuard
             }
         }
 
-        private static Icon BuildTrayIcon(Color accentColor)
+        internal static Icon BuildTrayIcon(Color accentColor)
         {
             using (Bitmap bmp = new Bitmap(32, 32))
             {

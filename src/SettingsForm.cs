@@ -10,8 +10,11 @@ namespace MicGuard
     {
         private readonly AudioGuardEngine _engine;
         private readonly string _exePath;
+        private float _dpiScale = 1.0f;
+        private Icon _windowIcon;
 
         private DataGridView _grid;
+        private Label _headerLabel;
         private Label _exclusiveSummaryLabel;
         private Label _statsLabel;
         private CheckBox _chkEnabled;
@@ -31,23 +34,39 @@ namespace MicGuard
         {
             _engine = engine;
             _exePath = exePath;
+
+            using (Graphics g = CreateGraphics())
+            {
+                _dpiScale = Math.Max(1.0f, g.DpiX / 96.0f);
+            }
+
+            _windowIcon = TrayApp.BuildTrayIcon(Color.FromArgb(34, 197, 94));
+            Icon = _windowIcon;
+
             InitializeComponents();
             LoadCurrentState();
         }
 
+        private int S(int px)
+        {
+            return (int)Math.Round(px * _dpiScale);
+        }
+
         private void InitializeComponents()
         {
-            Text = "MicGuard — Input Volume Lock & Exclusive Mode";
-            Size = new Size(820, 560);
-            MinimumSize = new Size(760, 500);
-            StartPosition = FormStartPosition.CenterScreen;
-            AutoScaleMode = AutoScaleMode.Font;
+            SuspendLayout();
+
+            Text = "MicGuard - Input Volume Lock & Exclusive Mode";
+            AutoScaleMode = AutoScaleMode.None;
             Font = new Font("Segoe UI", 9f);
-            MaximizeBox = false;
+            ClientSize = new Size(S(900), S(600));
+            MinimumSize = new Size(S(820), S(540));
+            StartPosition = FormStartPosition.CenterScreen;
+            MaximizeBox = true;
 
             TableLayoutPanel root = new TableLayoutPanel();
             root.Dock = DockStyle.Fill;
-            root.Padding = new Padding(12);
+            root.Padding = new Padding(S(14));
             root.ColumnCount = 1;
             root.RowCount = 5;
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -57,12 +76,15 @@ namespace MicGuard
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(root);
 
-            Label headerLabel = new Label();
-            headerLabel.Text = "Microphones (Capture Devices) — Lock input slider against Google Meet / Zoom / WebRTC auto-gain:";
-            headerLabel.AutoSize = true;
-            headerLabel.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            headerLabel.Margin = new Padding(0, 0, 0, 6);
-            root.Controls.Add(headerLabel, 0, 0);
+            _headerLabel = new Label();
+            _headerLabel.Text = "Microphones (Capture Devices) - Lock input levels against Meet / Zoom / WebRTC auto-gain:";
+            _headerLabel.UseMnemonic = false;
+            _headerLabel.AutoSize = true;
+            _headerLabel.Dock = DockStyle.Fill;
+            _headerLabel.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            _headerLabel.Margin = new Padding(0, 0, 0, S(8));
+            _headerLabel.MaximumSize = new Size(Math.Max(S(400), ClientSize.Width - S(32)), 0);
+            root.Controls.Add(_headerLabel, 0, 0);
 
             _grid = new DataGridView();
             _grid.Dock = DockStyle.Fill;
@@ -73,41 +95,57 @@ namespace MicGuard
             _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
             _grid.MultiSelect = false;
             _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            _grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+            _grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
+            _grid.ScrollBars = ScrollBars.Vertical;
+            _grid.EnableHeadersVisualStyles = false;
+            _grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+            _grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(243, 244, 246);
+            _grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(24, 24, 27);
+            _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            _grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(S(4), S(6), S(4), S(6));
+            _grid.DefaultCellStyle.Padding = new Padding(S(4), S(4), S(4), S(4));
             _grid.BackgroundColor = SystemColors.Window;
             _grid.BorderStyle = BorderStyle.FixedSingle;
 
             DataGridViewCheckBoxColumn colLock = new DataGridViewCheckBoxColumn();
             colLock.Name = "Lock";
             colLock.HeaderText = "Lock";
-            colLock.FillWeight = 10f;
+            colLock.FillWeight = 8f;
+            colLock.MinimumWidth = S(55);
 
             DataGridViewTextBoxColumn colName = new DataGridViewTextBoxColumn();
             colName.Name = "Device";
             colName.HeaderText = "Microphone";
             colName.ReadOnly = true;
-            colName.FillWeight = 44f;
+            colName.FillWeight = 42f;
+            colName.MinimumWidth = S(220);
 
             DataGridViewTextBoxColumn colLive = new DataGridViewTextBoxColumn();
             colLive.Name = "LiveVol";
             colLive.HeaderText = "Live";
             colLive.ReadOnly = true;
-            colLive.FillWeight = 12f;
+            colLive.FillWeight = 11f;
+            colLive.MinimumWidth = S(65);
 
             DataGridViewTextBoxColumn colTarget = new DataGridViewTextBoxColumn();
             colTarget.Name = "TargetPct";
             colTarget.HeaderText = "Target %";
-            colTarget.FillWeight = 13f;
+            colTarget.FillWeight = 12f;
+            colTarget.MinimumWidth = S(75);
 
             DataGridViewCheckBoxColumn colUnmute = new DataGridViewCheckBoxColumn();
             colUnmute.Name = "BlockMute";
             colUnmute.HeaderText = "Block Mute";
-            colUnmute.FillWeight = 13f;
+            colUnmute.FillWeight = 14f;
+            colUnmute.MinimumWidth = S(85);
 
             DataGridViewTextBoxColumn colExcl = new DataGridViewTextBoxColumn();
             colExcl.Name = "Exclusive";
             colExcl.HeaderText = "Exclusive";
             colExcl.ReadOnly = true;
-            colExcl.FillWeight = 12f;
+            colExcl.FillWeight = 13f;
+            colExcl.MinimumWidth = S(75);
 
             _grid.Columns.AddRange(new DataGridViewColumn[] { colLock, colName, colLive, colTarget, colUnmute, colExcl });
             root.Controls.Add(_grid, 0, 1);
@@ -116,8 +154,8 @@ namespace MicGuard
             grpExclusive.Text = "Windows Audio Exclusive Mode";
             grpExclusive.Dock = DockStyle.Fill;
             grpExclusive.AutoSize = true;
-            grpExclusive.Padding = new Padding(10, 6, 10, 8);
-            grpExclusive.Margin = new Padding(0, 8, 0, 4);
+            grpExclusive.Padding = new Padding(S(12), S(8), S(12), S(10));
+            grpExclusive.Margin = new Padding(0, S(10), 0, S(6));
 
             FlowLayoutPanel exclLayout = new FlowLayoutPanel();
             exclLayout.Dock = DockStyle.Fill;
@@ -127,43 +165,48 @@ namespace MicGuard
             grpExclusive.Controls.Add(exclLayout);
 
             _exclusiveSummaryLabel = new Label();
+            _exclusiveSummaryLabel.UseMnemonic = false;
             _exclusiveSummaryLabel.AutoSize = true;
-            _exclusiveSummaryLabel.Margin = new Padding(0, 2, 0, 6);
+            _exclusiveSummaryLabel.Margin = new Padding(0, S(2), 0, S(6));
             exclLayout.Controls.Add(_exclusiveSummaryLabel);
 
             FlowLayoutPanel exclChecks = new FlowLayoutPanel();
             exclChecks.AutoSize = true;
             exclChecks.FlowDirection = FlowDirection.LeftToRight;
             exclChecks.WrapContents = true;
+            exclChecks.Margin = new Padding(0);
 
             _chkAutoExclCap = new CheckBox();
-            _chkAutoExclCap.Text = "Auto-disable on microphones (startup & hotplug)";
+            _chkAutoExclCap.Text = "Auto-disable on microphones (startup && hotplug)";
             _chkAutoExclCap.AutoSize = true;
-            _chkAutoExclCap.Margin = new Padding(0, 2, 16, 2);
+            _chkAutoExclCap.Margin = new Padding(0, S(2), S(20), S(2));
 
             _chkAutoExclRen = new CheckBox();
             _chkAutoExclRen.Text = "Auto-disable on playback/headset devices";
             _chkAutoExclRen.AutoSize = true;
-            _chkAutoExclRen.Margin = new Padding(0, 2, 16, 2);
+            _chkAutoExclRen.Margin = new Padding(0, S(2), S(12), S(2));
+
+            exclChecks.Controls.Add(_chkAutoExclCap);
+            exclChecks.Controls.Add(_chkAutoExclRen);
+            exclLayout.Controls.Add(exclChecks);
 
             _btnDisableExcl = new Button();
             _btnDisableExcl.Text = "Disable Exclusive Mode on All Devices Now";
             _btnDisableExcl.AutoSize = true;
-            _btnDisableExcl.Padding = new Padding(8, 2, 8, 2);
+            _btnDisableExcl.MinimumSize = new Size(S(260), S(32));
+            _btnDisableExcl.Padding = new Padding(S(12), S(4), S(12), S(4));
+            _btnDisableExcl.Margin = new Padding(0, S(8), 0, S(2));
             _btnDisableExcl.Click += OnDisableExclusiveClick;
+            exclLayout.Controls.Add(_btnDisableExcl);
 
-            exclChecks.Controls.Add(_chkAutoExclCap);
-            exclChecks.Controls.Add(_chkAutoExclRen);
-            exclChecks.Controls.Add(_btnDisableExcl);
-            exclLayout.Controls.Add(exclChecks);
             root.Controls.Add(grpExclusive, 0, 2);
 
             GroupBox grpGeneral = new GroupBox();
-            grpGeneral.Text = "Guard Behavior & Startup";
+            grpGeneral.Text = "Guard Behavior && Startup";
             grpGeneral.Dock = DockStyle.Fill;
             grpGeneral.AutoSize = true;
-            grpGeneral.Padding = new Padding(10, 6, 10, 8);
-            grpGeneral.Margin = new Padding(0, 4, 0, 6);
+            grpGeneral.Padding = new Padding(S(12), S(8), S(12), S(10));
+            grpGeneral.Margin = new Padding(0, S(4), 0, S(8));
 
             FlowLayoutPanel genLayout = new FlowLayoutPanel();
             genLayout.Dock = DockStyle.Fill;
@@ -176,16 +219,17 @@ namespace MicGuard
             genRow1.AutoSize = true;
             genRow1.FlowDirection = FlowDirection.LeftToRight;
             genRow1.WrapContents = true;
+            genRow1.Margin = new Padding(0);
 
             _chkEnabled = new CheckBox();
             _chkEnabled.Text = "Enable real-time volume lock";
             _chkEnabled.AutoSize = true;
-            _chkEnabled.Margin = new Padding(0, 2, 16, 2);
+            _chkEnabled.Margin = new Padding(0, S(2), S(20), S(2));
 
             _chkNotify = new CheckBox();
             _chkNotify.Text = "Show tray alert when an app tries to change mic volume";
             _chkNotify.AutoSize = true;
-            _chkNotify.Margin = new Padding(0, 2, 16, 2);
+            _chkNotify.Margin = new Padding(0, S(2), S(12), S(2));
 
             genRow1.Controls.Add(_chkEnabled);
             genRow1.Controls.Add(_chkNotify);
@@ -195,25 +239,27 @@ namespace MicGuard
             genRow2.AutoSize = true;
             genRow2.FlowDirection = FlowDirection.LeftToRight;
             genRow2.WrapContents = true;
+            genRow2.Margin = new Padding(0, S(4), 0, 0);
 
             _chkLockAllNew = new CheckBox();
             _chkLockAllNew.Text = "Lock all active mics (even newly added ones at 100%)";
             _chkLockAllNew.AutoSize = true;
-            _chkLockAllNew.Margin = new Padding(0, 2, 16, 2);
+            _chkLockAllNew.Margin = new Padding(0, S(2), S(20), S(2));
 
             _chkAutoStart = new CheckBox();
             _chkAutoStart.Text = "Start MicGuard when Windows starts";
             _chkAutoStart.AutoSize = true;
-            _chkAutoStart.Margin = new Padding(0, 2, 16, 2);
+            _chkAutoStart.Margin = new Padding(0, S(2), S(12), S(2));
 
             genRow2.Controls.Add(_chkLockAllNew);
             genRow2.Controls.Add(_chkAutoStart);
             genLayout.Controls.Add(genRow2);
 
             _statsLabel = new Label();
+            _statsLabel.UseMnemonic = false;
             _statsLabel.AutoSize = true;
             _statsLabel.ForeColor = SystemColors.GrayText;
-            _statsLabel.Margin = new Padding(0, 4, 0, 0);
+            _statsLabel.Margin = new Padding(0, S(6), 0, 0);
             genLayout.Controls.Add(_statsLabel);
 
             root.Controls.Add(grpGeneral, 0, 3);
@@ -221,21 +267,32 @@ namespace MicGuard
             FlowLayoutPanel btnBar = new FlowLayoutPanel();
             btnBar.Dock = DockStyle.Fill;
             btnBar.FlowDirection = FlowDirection.RightToLeft;
+            btnBar.WrapContents = false;
             btnBar.AutoSize = true;
+            btnBar.Margin = new Padding(0, S(4), 0, 0);
 
             _btnClose = new Button();
             _btnClose.Text = "Close";
-            _btnClose.Width = 90;
+            _btnClose.AutoSize = true;
+            _btnClose.MinimumSize = new Size(S(105), S(32));
+            _btnClose.Padding = new Padding(S(10), S(4), S(10), S(4));
+            _btnClose.Margin = new Padding(S(8), 0, 0, 0);
             _btnClose.Click += delegate { Close(); };
 
             _btnApply = new Button();
             _btnApply.Text = "Apply && Enforce";
-            _btnApply.Width = 120;
+            _btnApply.AutoSize = true;
+            _btnApply.MinimumSize = new Size(S(130), S(32));
+            _btnApply.Padding = new Padding(S(12), S(4), S(12), S(4));
+            _btnApply.Margin = new Padding(S(8), 0, 0, 0);
             _btnApply.Click += OnApplyClick;
 
             _btnRefresh = new Button();
             _btnRefresh.Text = "Refresh";
-            _btnRefresh.Width = 90;
+            _btnRefresh.AutoSize = true;
+            _btnRefresh.MinimumSize = new Size(S(105), S(32));
+            _btnRefresh.Padding = new Padding(S(10), S(4), S(10), S(4));
+            _btnRefresh.Margin = new Padding(0);
             _btnRefresh.Click += delegate { LoadCurrentState(); };
 
             btnBar.Controls.Add(_btnClose);
@@ -243,8 +300,18 @@ namespace MicGuard
             btnBar.Controls.Add(_btnRefresh);
             root.Controls.Add(btnBar, 0, 4);
 
+            Resize += delegate
+            {
+                if (_headerLabel != null)
+                {
+                    _headerLabel.MaximumSize = new Size(Math.Max(S(400), ClientSize.Width - S(32)), 0);
+                }
+            };
+
             AcceptButton = _btnApply;
             CancelButton = _btnClose;
+
+            ResumeLayout(true);
         }
 
         public void LoadCurrentState()
@@ -340,7 +407,7 @@ namespace MicGuard
                 DialogResult ans = MessageBox.Show(
                     this,
                     string.Format("Windows denied non-elevated property edits on {0} device(s).\n\nRetry elevated as Administrator?", denied),
-                    "MicGuard — Elevation Needed",
+                    "MicGuard - Elevation Needed",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning);
 
@@ -391,7 +458,6 @@ namespace MicGuard
             updated.AutoDisableExclusiveRender = _chkAutoExclRen.Checked;
             updated.LockAllActiveMics = _chkLockAllNew.Checked;
 
-            // Preserve any previously saved disconnected device rules.
             AppConfig prior = _engine.Config;
             for (int i = 0; i < _grid.Rows.Count; i++)
             {
@@ -454,6 +520,16 @@ namespace MicGuard
 
             _engine.UpdateConfig(updated, true);
             LoadCurrentState();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _windowIcon != null)
+            {
+                _windowIcon.Dispose();
+                _windowIcon = null;
+            }
+            base.Dispose(disposing);
         }
     }
 }
