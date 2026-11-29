@@ -2,6 +2,8 @@
 
 Lightweight **Windows-only** native tray utility + CLI that **locks microphone input volumes** against WebRTC / meeting-app auto-gain-control (Google Meet, Zoom, Discord, Teams) and **disables Windows Audio Exclusive Mode** across input and output devices.
 
+![MicGuard Settings UI](docs/screenshot.jpg)
+
 ## Platform Support & Compatibility
 
 > **Note:** MicGuard is a **Windows-only** application built directly on Windows CoreAudio (`WASAPI`).
@@ -65,3 +67,10 @@ MicGuard.exe --help             # Show CLI options
 Settings and event history are stored under `%APPDATA%\MicGuard\`:
 - `config.json` — device rules (`TargetPercent`, `Locked`, `PreventAutoMute`), `AutoDisableExclusiveCapture`, `AutoDisableExclusiveRender`, and notification cooldowns.
 - `events.log` — compact log of snap-back restorations and Exclusive Mode changes (automatically rotated above 256 KB).
+
+---
+
+## Development Methodology & AI Disclosure
+
+> **Disclosure — AI-Assisted Development:**  
+> AI / LLMs were used in the development of this tool. I'm a developer by trade and worked on this with an LLM in my free time alongside testing and polish. Included here for transparency — the full source, build script, and tests are open to inspect.
