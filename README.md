@@ -4,6 +4,8 @@ Lightweight **Windows-only** native tray utility + CLI that **locks microphone i
 
 ![MicGuard Settings UI](docs/screenshot.jpg)
 
+![MicGuard System Tray Menu](docs/tray-menu.png)
+
 ## Platform Support & Compatibility
 
 > **Note:** MicGuard is a **Windows-only** application built directly on Windows CoreAudio (`WASAPI`).
