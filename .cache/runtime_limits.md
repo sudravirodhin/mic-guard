@@ -17,9 +17,9 @@ Sources: `build.ps1`, `src/CoreAudio.cs`, `src/AudioGuardEngine.cs`, `src/Config
 | `events.log` rotation | Max `262144` B (`MaxLogBytes`), keep `300` lines | Guard with `_logSync` to prevent multi-thread race | `src/AudioGuardEngine.cs` |
 
 ## 3. Concurrency, COM Lifetime & GDI Rules
-- **Never block/call back into CoreAudio inside `OnNotify`:** `EndpointCallbackImpl.OnNotify` queues restoration onto `ThreadPool` with a `15 ms` debounce and stamps `SelfEventContext` to avoid feedback loops.
+- **Never block/call back into CoreAudio inside `OnNotify`:** `EndpointCallbackImpl.OnNotify` schedules a per-device coalescing `15 ms` `Timer` (`_restoreTimers`) instead of sleeping on `ThreadPool`, and stamps `SelfEventContext` to avoid feedback loops.
 - **Coalesce hotplug bursts:** `HandleEndpointTopologyChange` resets a single `_topologyTimer` (`350 ms` one-shot) instead of spawning overlapping worker reloads; `ReloadSubscriptionsAndEnforce` serializes on `_reloadSync`.
-- **Dispose `Timer` outside locks:** In `AudioGuardEngine.Dispose()`, swap `_topologyTimer` to `null` under `_sync` and call `Dispose()` outside `_sync`.
+- **Dispose `Timer` outside locks:** In `AudioGuardEngine.Dispose()`, swap `_topologyTimer` to `null` and drain `_restoreTimers` under `_sync`, then call `Dispose()` outside `_sync`.
 - **Release COM objects:** Always release transient `IMMDeviceEnumerator`, `IMMDeviceCollection`, `IMMDevice`, `IPropertyStore`, and `IAudioEndpointVolume` instances in `finally` via `CoreAudio.ReleaseCom`.
 - **Immutable config snapshots:** `AudioGuardEngine.Config` returns `Clone()`; `UpdateConfig` stores a cloned & normalized copy under `_sync`.
 - **GDI handles:** Dispose owned `Icon` (`DestroyIcon` for `GetHicon`) and custom `Font` instances in `ExitThreadCore` / `Dispose(bool)` after `base.Dispose(disposing)`.

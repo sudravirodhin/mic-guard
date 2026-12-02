@@ -100,11 +100,17 @@ namespace MicGuard
             };
 
             _autoStartItem = new ToolStripMenuItem("Start with Windows");
+            _autoStartItem.Checked = ConfigStore.IsAutoStartEnabled();
             _autoStartItem.Click += delegate
             {
                 bool next = !ConfigStore.IsAutoStartEnabled();
                 ConfigStore.SetAutoStartEnabled(next, _exePath);
-                RefreshTrayVisuals();
+                _autoStartItem.Checked = ConfigStore.IsAutoStartEnabled();
+            };
+
+            menu.Opening += delegate
+            {
+                _autoStartItem.Checked = ConfigStore.IsAutoStartEnabled();
             };
 
             ToolStripMenuItem openFolderItem = new ToolStripMenuItem("Open Config && Log Folder");
@@ -170,27 +176,36 @@ namespace MicGuard
                 _notifyIcon.ShowBalloonTip(2500, title, text, ToolTipIcon.Info);
                 if (_settingsForm != null && !_settingsForm.IsDisposed && _settingsForm.Visible)
                 {
-                    _settingsForm.LoadCurrentState();
+                    _settingsForm.RefreshLiveSnapBack(e);
                 }
             });
         }
 
         private void RefreshTrayVisuals()
         {
-            AppConfig cfg = _engine.Config;
-            _notifyIcon.Icon = cfg.Enabled ? _activeIcon : _pausedIcon;
-            _pauseItem.Checked = !cfg.Enabled;
-            _notifyItem.Checked = cfg.NotifyOnSnapBack;
-            _autoStartItem.Checked = ConfigStore.IsAutoStartEnabled();
+            bool enabled;
+            bool notifyOnSnapBack;
+            int lockedCount;
+            int snapBackCount;
+            _engine.GetTrayStatus(out enabled, out notifyOnSnapBack, out lockedCount, out snapBackCount);
 
-            string tip = cfg.Enabled
-                ? string.Format("MicGuard: Active ({0} mic(s) locked, {1} snap-back(s))", _engine.LockedDeviceCount, _engine.SnapBackCount)
+            _notifyIcon.Icon = enabled ? _activeIcon : _pausedIcon;
+            _pauseItem.Checked = !enabled;
+            _notifyItem.Checked = notifyOnSnapBack;
+
+            string tip = enabled
+                ? string.Format("MicGuard: Active ({0} mic(s) locked, {1} snap-back(s))", lockedCount, snapBackCount)
                 : "MicGuard: Paused";
             if (tip.Length > 63)
             {
                 tip = tip.Substring(0, 63);
             }
             _notifyIcon.Text = tip;
+
+            if (_settingsForm != null && !_settingsForm.IsDisposed && _settingsForm.Visible)
+            {
+                _settingsForm.RefreshStats();
+            }
         }
 
         private void InvokeOnUi(Action action)

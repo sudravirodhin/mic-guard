@@ -25,7 +25,7 @@ Write-Host 'PASS: --help'
 Write-Host '=== 3. --version ==='
 $verOut = (& $exe --version | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) { throw "--version failed ($LASTEXITCODE)" }
-if ($verOut -notmatch '^MicGuard 1\.1\.1 \(') {
+if ($verOut -notmatch '^MicGuard 1\.1\.2 \(') {
     throw "Unexpected --version output: $verOut"
 }
 Write-Host "PASS: --version ($verOut)"

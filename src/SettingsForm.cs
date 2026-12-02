@@ -331,61 +331,107 @@ namespace MicGuard
             _chkAutoStart.Checked = ConfigStore.IsAutoStartEnabled();
 
             _captureDevices = CoreAudio.ListDevices(AudioFlow.Capture);
-            List<AudioDeviceInfo> renderDevices = CoreAudio.ListDevices(AudioFlow.Render);
+            int renExclOn;
+            int renTotal;
+            CoreAudio.CountExclusiveMode(AudioFlow.Render, out renExclOn, out renTotal);
 
-            _grid.Rows.Clear();
             int capExclOn = 0;
-            for (int i = 0; i < _captureDevices.Count; i++)
+            _grid.SuspendLayout();
+            try
             {
-                AudioDeviceInfo dev = _captureDevices[i];
-                if (dev.ExclusiveEnabled)
+                _grid.Rows.Clear();
+                for (int i = 0; i < _captureDevices.Count; i++)
                 {
-                    capExclOn++;
-                }
+                    AudioDeviceInfo dev = _captureDevices[i];
+                    if (dev.ExclusiveEnabled)
+                    {
+                        capExclOn++;
+                    }
 
-                DeviceRule rule = cfg.FindRule(dev.Id, dev.Name);
-                bool locked = rule != null ? rule.Locked : cfg.LockAllActiveMics;
-                int target = rule != null ? rule.TargetPercent : cfg.DefaultTargetPercent;
-                bool blockMute = rule != null ? rule.PreventAutoMute : false;
+                    DeviceRule rule = cfg.FindRule(dev.Id, dev.Name);
+                    bool locked = rule != null ? rule.Locked : cfg.LockAllActiveMics;
+                    int target = rule != null ? rule.TargetPercent : cfg.DefaultTargetPercent;
+                    bool blockMute = rule != null ? rule.PreventAutoMute : false;
 
-                string tag = string.Empty;
-                if (dev.IsDefaultConsole && dev.IsDefaultComm)
-                {
-                    tag = " [Default]";
-                }
-                else if (dev.IsDefaultComm)
-                {
-                    tag = " [Default Comm]";
-                }
-                else if (dev.IsDefaultConsole)
-                {
-                    tag = " [Default Audio]";
-                }
+                    string tag = string.Empty;
+                    if (dev.IsDefaultConsole && dev.IsDefaultComm)
+                    {
+                        tag = " [Default]";
+                    }
+                    else if (dev.IsDefaultComm)
+                    {
+                        tag = " [Default Comm]";
+                    }
+                    else if (dev.IsDefaultConsole)
+                    {
+                        tag = " [Default Audio]";
+                    }
 
-                string exclText = dev.ExclusiveEnabled ? "ON" : "Off";
-                string liveText = string.Format("{0:0}%{1}", dev.VolumePercent, dev.Muted ? " (M)" : "");
+                    string exclText = dev.ExclusiveEnabled ? "ON" : "Off";
+                    string liveText = FormatLiveVolume(dev.VolumePercent, dev.Muted);
 
-                int rowIdx = _grid.Rows.Add(locked, dev.Name + tag, liveText, target.ToString(), blockMute, exclText);
-                _grid.Rows[rowIdx].Tag = dev;
+                    int rowIdx = _grid.Rows.Add(locked, dev.Name + tag, liveText, target.ToString(), blockMute, exclText);
+                    _grid.Rows[rowIdx].Tag = dev;
+                }
             }
-
-            int renExclOn = 0;
-            for (int i = 0; i < renderDevices.Count; i++)
+            finally
             {
-                AudioDeviceInfo r = renderDevices[i];
-                if (r.ExclusiveEnabled)
-                {
-                    renExclOn++;
-                }
+                _grid.ResumeLayout();
             }
 
             _exclusiveSummaryLabel.Text = string.Format(
                 "Capture devices with Exclusive Mode ON: {0}/{1}   |   Playback/Render devices with Exclusive Mode ON: {2}/{3}",
-                capExclOn, _captureDevices.Count, renExclOn, renderDevices.Count);
+                capExclOn, _captureDevices.Count, renExclOn, renTotal);
 
+            UpdateStatsLabel();
+        }
+
+        public void RefreshLiveSnapBack(SnapBackEventArgs e)
+        {
+            UpdateStatsLabel();
+            if (e == null)
+            {
+                return;
+            }
+
+            string liveText = FormatLiveVolume(e.LivePercentAfter, e.MutedAfter);
+            for (int i = 0; i < _grid.Rows.Count; i++)
+            {
+                DataGridViewRow row = _grid.Rows[i];
+                AudioDeviceInfo dev = row.Tag as AudioDeviceInfo;
+                if (dev == null)
+                {
+                    continue;
+                }
+
+                bool match = !string.IsNullOrEmpty(e.DeviceId)
+                    ? string.Equals(dev.Id, e.DeviceId, StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(dev.Name, e.DeviceName, StringComparison.OrdinalIgnoreCase);
+                if (match)
+                {
+                    dev.VolumePercent = e.LivePercentAfter;
+                    dev.Muted = e.MutedAfter;
+                    row.Cells["LiveVol"].Value = liveText;
+                    break;
+                }
+            }
+        }
+
+        internal void RefreshStats()
+        {
+            UpdateStatsLabel();
+        }
+
+        private void UpdateStatsLabel()
+        {
             _statsLabel.Text = string.Format(
                 "Snap-backs this session: {0}   |   Last event: {1}",
                 _engine.SnapBackCount, _engine.LastSnapSummary);
+        }
+
+        private static string FormatLiveVolume(float volumePercent, bool muted)
+        {
+            return string.Format("{0:0}%{1}", volumePercent, muted ? " (M)" : "");
         }
 
         private void OnDisableExclusiveClick(object sender, EventArgs e)
@@ -444,16 +490,16 @@ namespace MicGuard
         {
             _grid.EndEdit();
 
+            AppConfig prior = _engine.Config;
+
             AppConfig updated = new AppConfig();
             updated.Enabled = _chkEnabled.Checked;
-            updated.DefaultTargetPercent = _engine.Config.DefaultTargetPercent;
+            updated.DefaultTargetPercent = prior.DefaultTargetPercent;
             updated.NotifyOnSnapBack = _chkNotify.Checked;
-            updated.NotificationCooldownSeconds = _engine.Config.NotificationCooldownSeconds;
+            updated.NotificationCooldownSeconds = prior.NotificationCooldownSeconds;
             updated.AutoDisableExclusiveCapture = _chkAutoExclCap.Checked;
             updated.AutoDisableExclusiveRender = _chkAutoExclRen.Checked;
             updated.LockAllActiveMics = _chkLockAllNew.Checked;
-
-            AppConfig prior = _engine.Config;
             for (int i = 0; i < _grid.Rows.Count; i++)
             {
                 DataGridViewRow row = _grid.Rows[i];
